@@ -1,0 +1,2 @@
+# No third-party packages are needed. Everything here runs on the Python 3.8+
+# standard library (urllib, csv, json, html.parser, argparse).
