@@ -63,9 +63,14 @@ def analyse(rows: list[dict], min_roas: float, max_cpa: float) -> dict:
         cpm = safe_div(spend, row["impressions"]) * 1000
         cvr = safe_div(conversions, clicks) * 100
         cpa = safe_div(spend, conversions)
-        roas = safe_div(revenue, spend)
+        profit = revenue - spend
+        # A row with no spend has no ROAS to divide by. Reporting 0.00 would call
+        # free traffic a loss and put it at the bottom of the ranking.
+        roas = revenue / spend if spend > 0 else None
 
-        if roas < 1:
+        if roas is None:
+            verdict = "scale" if profit > 0 else "watch"
+        elif roas < 1:
             verdict = "pause"
         elif roas >= min_roas and (not conversions or cpa <= max_cpa):
             verdict = "scale"
@@ -77,11 +82,11 @@ def analyse(rows: list[dict], min_roas: float, max_cpa: float) -> dict:
         out.append({**row, "ctr_pct": round(ctr, 2), "cpc": round(cpc, 2),
                     "cpm": round(cpm, 2), "cvr_pct": round(cvr, 2),
                     "cpa": round(cpa, 2) if conversions else None,
-                    "roas": round(roas, 2),
-                    "profit": round(revenue - spend, 2),
+                    "roas": round(roas, 2) if roas is not None else None,
+                    "profit": round(profit, 2),
                     "verdict": verdict})
 
-    out.sort(key=lambda r: r["roas"], reverse=True)
+    out.sort(key=lambda r: -(r["roas"] if r["roas"] is not None else float("inf")))
     totals = {
         "impressions": sum(r["impressions"] for r in rows),
         "clicks": sum(r["clicks"] for r in rows),
@@ -92,10 +97,25 @@ def analyse(rows: list[dict], min_roas: float, max_cpa: float) -> dict:
     totals["ctr_pct"] = round(safe_div(totals["clicks"], totals["impressions"]) * 100, 2)
     totals["cpc"] = round(safe_div(totals["spend"], totals["clicks"]), 2)
     totals["cpa"] = round(safe_div(totals["spend"], totals["conversions"]), 2)
-    totals["roas"] = round(safe_div(totals["revenue"], totals["spend"]), 2)
+    totals["roas"] = (round(totals["revenue"] / totals["spend"], 2)
+                      if totals["spend"] > 0 else None)
     totals["profit"] = round(totals["revenue"] - totals["spend"], 2)
     return {"campaigns": out, "totals": totals,
             "thresholds": {"min_roas": min_roas, "max_cpa": max_cpa}}
+
+
+def ratio(value: float | None) -> str:
+    """Render a ratio that may be undefined (no spend to divide by)."""
+    return f"{value:.2f}" if value is not None else "-"
+
+
+def headline(label: str, item: dict) -> str:
+    """One line describing the best or worst campaign by ROAS."""
+    if item["roas"] is None:
+        return (f"{label}: {item['campaign']} (no spend, "
+                f"profit {item['profit']:,.0f})")
+    return f"{label}: {item['campaign']} at {item['roas']:.2f}x " \
+           f"(profit {item['profit']:,.0f})"
 
 
 def as_text(result: dict, currency: str) -> str:
@@ -107,25 +127,23 @@ def as_text(result: dict, currency: str) -> str:
         lines.append(
             f"{row['campaign'][:23]:<24}{row['channel'][:13]:<14}"
             f"{row['spend']:>10,.0f}{row['ctr_pct']:>7.2f}{row['cpc']:>7,.2f}"
-            f"{cpa:>8}{row['roas']:>7.2f}  {row['verdict']}"
+            f"{cpa:>8}{ratio(row['roas']):>7}  {row['verdict']}"
         )
     t = result["totals"]
     lines += ["-" * 80,
               f"{'TOTAL':<38}{t['spend']:>10,.0f}{t['ctr_pct']:>7.2f}"
-              f"{t['cpc']:>7,.2f}{t['cpa']:>8,.0f}{t['roas']:>7.2f}", ""]
+              f"{t['cpc']:>7,.2f}{t['cpa']:>8,.0f}{ratio(t['roas']):>7}", ""]
     best = result["campaigns"][0]
     worst = result["campaigns"][-1]
     lines += [
         f"Currency: {currency}",
-        f"Best ROAS: {best['campaign']} at {best['roas']:.2f}x "
-        f"(profit {best['profit']:,.0f})",
-        f"Worst ROAS: {worst['campaign']} at {worst['roas']:.2f}x "
-        f"(profit {worst['profit']:,.0f})",
+        headline("Best ROAS", best),
+        headline("Worst ROAS", worst),
         f"Thresholds: scale at ROAS >= {result['thresholds']['min_roas']} and "
         f"CPA <= {result['thresholds']['max_cpa']:,.0f}",
         "Verdicts: scale = profitable and cheap enough | optimise CPA = profitable "
         "but acquisition is expensive | watch = below the ROAS target | pause = "
-        "losing money",
+        "losing money (a campaign with no spend is never paused)",
     ]
     return "\n".join(lines)
 
