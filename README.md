@@ -17,6 +17,7 @@ dependencies.
 | `campaign_tracker.py` | Reads a campaign CSV and computes CTR, CPC, CPM, conversion rate, CPA and ROAS, then ranks campaigns and says scale, optimise, watch or pause |
 | `seo_audit.py` | Audits one page: title, meta description, headings, image alt text, canonical, Open Graph, viewport, lang, robots, structured data, word count and links, scored out of 100 |
 | `data/` | Sample campaign CSV, brand brief and a deliberately broken HTML page for testing |
+| `tests/` | 91 unit tests for the four scripts, standard library only |
 
 ## Install
 
@@ -116,14 +117,26 @@ python3 campaign_tracker.py --input data/campaigns.csv --min-roas 2.5 --max-cpa 
 CSV columns: `campaign, channel, impressions, clicks, spend, conversions, revenue`.
 
 ```text
+Campaign performance
+===================
+
 Campaign                Channel            Spend   CTR%    CPC     CPA   ROAS  Verdict
 Demo request - search b Google Search      9,600   9.00   4.39      59  15.38  scale
 Partner webinar         LinkedIn           7,400   5.00   7.96     168   4.76  optimise CPA
 Ramadan offer - search  Google Search     41,800   3.80   6.03     195   3.94  optimise CPA
+Retargeting - cart aban Facebook          18,400   3.00   6.36     139   3.87  optimise CPA
+Field service guide - b LinkedIn          12,200   4.00   7.40     210   3.42  optimise CPA
 Brand awareness - reels Instagram         21,000   3.00   2.20     219   1.26  watch
+Winter promo - display  Display           24,600   0.80   4.14     346   1.15  watch
 App install - broad     Facebook          16,300   2.00   3.98     429   0.70  pause
 --------------------------------------------------------------------------------
 TOTAL                                    151,300   2.10   4.43     185   3.48
+
+Currency: EGP
+Best ROAS: Demo request - search brand at 15.38x (profit 138,000)
+Worst ROAS: App install - broad at 0.70x (profit -4,900)
+Thresholds: scale at ROAS >= 2.5 and CPA <= 120
+Verdicts: scale = profitable and cheap enough | optimise CPA = profitable but acquisition is expensive | watch = below the ROAS target | pause = losing money (a campaign with no spend is never paused)
 ```
 
 Verdicts:
@@ -137,6 +150,10 @@ Every metric is computed from the columns you supply: CTR from clicks and
 impressions, CPC and CPM from spend, conversion rate from clicks, CPA from spend
 and conversions, ROAS from revenue and spend. Missing denominators return `-`
 instead of infinity.
+
+A row with no spend has no ROAS to compute, so it prints `-`, ranks first when it
+earned revenue, and is never called a loss: free traffic that brought in money is
+the best line in the file, not the worst.
 
 ## 4. SEO audit
 
@@ -153,6 +170,7 @@ SEO audit - score 25/100
 [PASS] Title tag            8 chars: Services
 [FAIL] Title length         8 chars (aim 15-60)
 [FAIL] Meta description     0 chars
+[FAIL] Description length   0 chars (aim 50-160)
 [FAIL] Single H1            2 h1 tag(s)
 [FAIL] Image alt text       1/2 images without alt
 [FAIL] Canonical link       missing
@@ -161,16 +179,31 @@ SEO audit - score 25/100
 [FAIL] HTML lang            missing
 [FAIL] Indexable            noindex
 [FAIL] Structured data      none found
-[FAIL] Content length       22 words (aim 300+)
+[FAIL] Content length       21 words (aim 300+)
 [PASS] Internal links       1 internal, 1 external
 
 Issues found: 11
+- Title length: 8 chars (aim 15-60)
+- Meta description: 0 chars
+- Description length: 0 chars (aim 50-160)
+- Single H1: 2 h1 tag(s)
+- Image alt text: 1/2 images without alt
+- Canonical link: missing
+- Open Graph tags: none
+- HTML lang: missing
+- Indexable: noindex
+- Structured data: none found
+- Content length: 21 words (aim 300+)
 ```
 
 Fifteen weighted checks add up to 100. The JSON output carries every check with
 its weight, the full stats (title, description, h1s, image counts, link split,
 word count) and the list of issues, which is what you want when the audit feeds
 a report or a CI job.
+
+Headings are counted as tags, not as text: `<h1>Dispatch <span>and invoicing</span></h1>`
+is one h1, and its text is reported joined as one heading. Word count is body
+text only, so the title and any script or style block are left out.
 
 Run it on `data/sample_page.html` to see what a failing page looks like, and on
 your own site before and after a fix.
@@ -188,6 +221,32 @@ python3 campaign_tracker.py --input data/campaigns.csv
 python3 seo_audit.py --file data/sample_page.html
 ```
 
+## Test suite
+
+91 tests cover the four scripts: the metric maths, verdicts and ranking in the
+campaign tracker, month and weekday handling in the calendar, the character-limit
+trimming in the ad copy generator, and the parsing and scoring in the SEO audit.
+Standard library `unittest`, no network, under a second.
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+```text
+Ran 91 tests in 0.33s
+
+OK
+```
+
+Two of them are regression tests for bugs that shipped in the first version:
+
+- An `<h1>` containing inline markup was counted once per text node, so a single
+  heading was reported as several and failed a 10-point check.
+- A campaign row with no spend was given ROAS `0.00` and the verdict `pause`
+  ("losing money") even when it earned revenue.
+
+Add a test with the change that needs it, and run the suite before pushing.
+
 ## Project structure
 
 ```text
@@ -200,6 +259,11 @@ digital-marketing-tools/
 │   ├── brand_brief.json
 │   ├── campaigns.csv
 │   └── sample_page.html
+├── tests/
+│   ├── test_content_calendar.py
+│   ├── test_ad_copy_generator.py
+│   ├── test_campaign_tracker.py
+│   └── test_seo_audit.py
 ├── LICENSE
 └── README.md
 ```
