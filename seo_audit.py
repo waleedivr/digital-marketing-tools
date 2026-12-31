@@ -33,6 +33,7 @@ class PageParser(HTMLParser):
         self.title = ""
         self.meta: dict[str, str] = {}
         self.h1: list[str] = []
+        self.h1_count = 0
         self.h2_count = 0
         self.images = 0
         self.images_without_alt = 0
@@ -42,6 +43,7 @@ class PageParser(HTMLParser):
         self.has_structured_data = False
         self._in_title = False
         self._in_h1 = False
+        self._h1_parts: list[str] = []
         self._skip = 0
         self._text: list[str] = []
 
@@ -57,7 +59,9 @@ class PageParser(HTMLParser):
             if name:
                 self.meta[name] = content
         elif tag == "h1":
+            self.h1_count += 1
             self._in_h1 = True
+            self._h1_parts = []
         elif tag == "h2":
             self.h2_count += 1
         elif tag == "img":
@@ -83,6 +87,8 @@ class PageParser(HTMLParser):
             self._in_title = False
         elif tag == "h1":
             self._in_h1 = False
+            self.h1.append(" ".join("".join(self._h1_parts).split()))
+            self._h1_parts = []
         elif tag in ("script", "style"):
             self._skip = max(0, self._skip - 1)
 
@@ -90,8 +96,8 @@ class PageParser(HTMLParser):
         if self._in_title:
             self.title += data
         if self._in_h1:
-            self.h1.append(data.strip())
-        if not self._skip:
+            self._h1_parts.append(data)
+        if not self._skip and not self._in_title:
             self._text.append(data)
 
     @property
@@ -137,7 +143,7 @@ def audit(html: str, base_url: str) -> dict:
         f"{len(description)} chars")
     add("Description length", 5, 50 <= len(description) <= 160,
         f"{len(description)} chars (aim 50-160)")
-    add("Single H1", 10, len(parser.h1) == 1, f"{len(parser.h1)} h1 tag(s)")
+    add("Single H1", 10, parser.h1_count == 1, f"{parser.h1_count} h1 tag(s)")
     add("Image alt text", 10, parser.images_without_alt == 0,
         f"{parser.images_without_alt}/{parser.images} images without alt")
     add("Canonical link", 5, bool(parser.canonical), parser.canonical or "missing")
